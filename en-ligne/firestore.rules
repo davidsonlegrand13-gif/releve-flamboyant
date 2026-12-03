@@ -1,0 +1,41 @@
+rules_version = '2';
+// Règles de sécurité — Flamboyant en ligne.
+// Remplacer l'e-mail ci-dessous par celui (ou ceux) de la direction.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && request.auth.token.email != null
+        && request.auth.token.email.lower() in ['davidsonlegrand13@gmail.com'];
+    }
+    function profDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isProf() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && profDoc().role == 'prof' && profDoc().active == true;
+    }
+    function locked(k) {
+      return get(/databases/$(database)/documents/meta/struct).data.get('locks', {}).get(string(k), false) == true;
+    }
+
+    // Structure : école, classes, matières, élèves, verrous
+    match /meta/{d} {
+      allow read: if isAdmin() || isProf();
+      allow write: if isAdmin();
+    }
+    // Comptes des professeurs (créés par la direction)
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+    // Notes : une feuille par classe + contrôle + matière/thème
+    match /notes/{id} {
+      allow read: if isAdmin() || (isProf() && resource.data.classId in profDoc().classes);
+      allow create, update: if isAdmin() || (isProf()
+        && id == request.resource.data.classId + '_' + string(request.resource.data.ctrl) + '_' + request.resource.data.unitId
+        && (request.resource.data.classId + '|' + request.resource.data.unitId) in profDoc().assign
+        && !locked(request.resource.data.ctrl)
+        && request.resource.data.keys().hasOnly(['classId', 'ctrl', 'unitId', 'v', 'by', 'at']));
+      allow delete: if isAdmin();
+    }
+  }
+}
